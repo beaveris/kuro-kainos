@@ -3848,5 +3848,15 @@
   "lat": 55.5941513,
   "lon": 23.1795143,
   "tikslumas": "pastatas"
+ },
+ "Raseiniai, Pikelių k. 1, 60376": {
+  "lat": 55.383357,
+  "lon": 23.1199241,
+  "tikslumas": "pastatas"
+ },
+ "Lazdijai, Nekrūnų k. 1, 67171": {
+  "lat": 54.2267856,
+  "lon": 23.5253543,
+  "tikslumas": "pastatas"
  }
 }
