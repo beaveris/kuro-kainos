@@ -1,20 +1,26 @@
 """Degalų kainų duomenų parsisiuntimas iš Lietuvos energetikos agentūros (ena.lt).
 
-ENA kasdien skelbia degalų kainas kaip Excel failus SharePoint'e.
-Šis modulis suranda naujausią failą, jį parsisiunčia ir išparsina.
+Istoriją imame iš ENA Excel suvestinės, naujausias kainas prireikus
+gauname iš tos pačios agentūros viešo degalinių žemėlapio.
 """
 
 from __future__ import annotations
 
 import io
+import logging
+import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
+from zipfile import BadZipFile
 
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
 ENA_PAGE_URL = "https://www.ena.lt/dk-pr-pr-duomenys/"
+ENA_LATEST_URL = "https://api-degalukainos.ena.lt/api/v1/public/prices/latest"
+API_FUELS = {"benzinas_95": "95 benzinas", "dyzelinas": "Dyzelinas", "snd": "SND"}
 # Ankstesnė ENA svetainės struktūra (iki 2026-07-27) šiuos duomenis skelbė
 # adresu dk-visa-informacija/ — po pertvarkos puslapis perkeltas į tris
 # atskirus adresus: dk-zemelapis/ (žemėlapis), dk-irankis/ (stebėsenos
@@ -181,9 +187,70 @@ def _parse_wide_format(raw: pd.DataFrame) -> pd.DataFrame:
     return long[COLUMNS]
 
 
+def _parse_map_prices(payload: dict) -> pd.DataFrame:
+    """Žemėlapyje kiekviena kuro rūšis turi savo pateikimo laiką."""
+    stations = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(stations, list):
+        raise RuntimeError("Neatpažintas ENA žemėlapio atsakymas")
+    rows = []
+    for station in stations:
+        if not isinstance(station, dict) or not isinstance(station.get("company"), dict):
+            continue
+        identity = (station["company"].get("name"), station.get("municipality"), station.get("address"))
+        if not all(isinstance(s, str) and s.strip() for s in identity):
+            continue
+        prices = station.get("prices")
+        if not isinstance(prices, dict):
+            continue
+        for key, fuel in API_FUELS.items():
+            entry = prices.get(key)
+            if not isinstance(entry, dict) or isinstance(entry.get("price"), bool):
+                continue
+            try:
+                price = float(entry.get("price"))
+                day = datetime.fromisoformat(entry.get("submitted_at")).date()
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(price) and price > 0:
+                rows.append([*(s.strip() for s in identity), fuel, price, day])
+    frame = pd.DataFrame(rows, columns=COLUMNS).drop_duplicates()
+    # Ankstesnių dienų likučiai nėra pilnos ataskaitos.
+    frame = frame.loc[frame["data"] == frame["data"].max()].copy()
+    if frame.empty:
+        raise RuntimeError("ENA žemėlapyje nėra tinkamų datuotų kainų")
+    frame["miestas"] = frame["savivaldybe"].str.replace(r"\s*sav\.$", "", regex=True)
+    return frame.reset_index(drop=True)
+
+
+def load_price_source() -> pd.DataFrame | list[DailyLink]:
+    """Grąžina suvestinę arba seno formato atskirų dienų nuorodas."""
+    try:
+        links = list_daily_links()
+        if len(links) != 1 or links[0].date != "annual":
+            return links
+        return parse_daily_xlsx(download_daily_xlsx(links[0]))
+    except (requests.RequestException, RuntimeError, BadZipFile, ValueError) as error:
+        logging.getLogger(__name__).warning(
+            "ENA suvestinė nepasiekiama (%s). Bandomas ENA žemėlapis.", error
+        )
+    response = _session().get(ENA_LATEST_URL, timeout=30)
+    response.raise_for_status()
+    frame = _parse_map_prices(response.json())
+    if len(frame) < 100:  # Ta pati riba kaip history.load_history().
+        raise RuntimeError(f"Nepilna ENA žemėlapio ataskaita: {len(frame)} kainų")
+    logging.getLogger(__name__).warning(
+        "ENA žemėlapis: %s, %d kainų", frame["data"].iloc[0], len(frame)
+    )
+    return frame
+
+
 def fetch_latest() -> tuple[str, pd.DataFrame]:
     """Grąžina (data, DataFrame) naujausios dienos kainoms."""
-    links = list_daily_links()
+    source = load_price_source()
+    if isinstance(source, pd.DataFrame):
+        latest = source["data"].max()
+        return latest.isoformat(), source.loc[source["data"] == latest].reset_index(drop=True)
+    links = source
     if not links:
         raise RuntimeError("ENA puslapyje nerasta kainų failų nuorodų")
     # Retais atvejais naujausias failas dar gali būti nepasiekiamas — bandome

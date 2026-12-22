@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fuel_data import COLUMNS, download_daily_xlsx, list_daily_links, parse_daily_xlsx
+from fuel_data import COLUMNS, download_daily_xlsx, load_price_source, parse_daily_xlsx
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -36,13 +36,11 @@ def sync(progress_cb=None, refresh_last: int = 2) -> list[str]:
     """
     DATA_DIR.mkdir(exist_ok=True)
     have = stored_dates()
-    links = list_daily_links()
-    if len(links) == 1 and links[0].date == "annual":
-        # Nuo 2026-09-09 ENA pateikia vieną visų metų failą.
-        frame = parse_daily_xlsx(download_daily_xlsx(links[0]))
-        frame = frame.dropna(subset=["data"])
+    source = load_price_source()
+    if isinstance(source, pd.DataFrame):
+        frame = source.dropna(subset=["data"])
         if frame.empty:
-            raise RuntimeError("ENA metiniame faile nėra datuotų kainų")
+            raise RuntimeError("ENA suvestinėje nėra datuotų kainų")
         saved = []
         refresh = set(sorted(have)[-refresh_last:]) if refresh_last else set()
         # Seną archyvą išsaugome: suvestinėje kai kurios senos datos nepilnos.
@@ -61,6 +59,7 @@ def sync(progress_cb=None, refresh_last: int = 2) -> list[str]:
             temporary.replace(path)
             saved.append(date)
         return saved
+    links = source
     refresh = {l.date for l in links if l.date in have}
     refresh = set(sorted(refresh)[-refresh_last:]) if refresh_last else set()
     todo = [l for l in links if l.date not in have or l.date in refresh]

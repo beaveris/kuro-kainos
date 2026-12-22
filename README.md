@@ -72,6 +72,12 @@ naujas degalines ir įcommitina į repo — Streamlit Cloud persikrauna
 automatiškai. Rankinis paleidimas: repo skiltis Actions → „Atnaujinti kuro
 kainas" → Run workflow.
 
+Jei ENA metinės „Excel“ suvestinės pasiekti nepavyksta, atnaujinimas
+naudoja [ENA žemėlapio kainas](https://api-degalukainos.ena.lt/api/v1/public/prices/latest).
+Imamos tik naujausios dienos kainos pagal kiekvienos kuro rūšies pateikimo
+laiką. Žemėlapio kainos per dieną gali keistis. Praleistas dienas programa
+užpildo iš metinės suvestinės, kai ši vėl pasiekiama.
+
 Diegimas: share.streamlit.io → Sign in with GitHub → New app →
 pasirinkti šį repo, branch `main`, failą `streamlit_app.py` → Deploy.
 Norint riboti prieigą: App settings → Sharing → „Only specific people
@@ -92,7 +98,7 @@ kas valandą, o visiškai automatiškai tai daro launchd užduotis:
 ## Failai
 
 - `streamlit_app.py` — pagrindinė aplikacija
-- `fuel_data.py` — duomenų parsisiuntimas iš ena.lt (SharePoint xlsx)
+- `fuel_data.py` — ENA „Excel“ suvestinės ir žemėlapio duomenų importas
 - `rc_match.py` — adresų sutapdinimas su oficialiu Adresų registru
 - `rc_adresai.csv.gz` — Adresų registro pastatai su koordinatėmis (1.13 mln;
   šaltinis: registrucentras.lt atviri duomenys, `adr_stat_lr.csv` +

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
+import fuel_data
 import history
 from fuel_data import COLUMNS, DailyLink
 
@@ -27,15 +28,53 @@ class HistoryTests(unittest.TestCase):
         incoming = pd.DataFrame([row + ['2026-09-09'], row + ['2026-09-10']], columns=COLUMNS)
         incoming['data'] = pd.to_datetime(incoming['data']).dt.date
         with tempfile.TemporaryDirectory() as directory, patch.object(history, 'DATA_DIR', Path(directory)), \
-                patch.object(history, 'list_daily_links', return_value=[DailyLink('annual', 'test')]), \
-                patch.object(history, 'download_daily_xlsx', return_value=b'test'), \
-                patch.object(history, 'parse_daily_xlsx', return_value=incoming):
+                patch.object(fuel_data, 'list_daily_links', return_value=[DailyLink('annual', 'test')]), \
+                patch.object(fuel_data, 'download_daily_xlsx', return_value=b'test'), \
+                patch.object(fuel_data, 'parse_daily_xlsx', return_value=incoming):
             path = history._day_path('2026-09-09')
             old.to_csv(path, index=False)
             before = path.read_bytes()
             self.assertEqual(history.sync(), ['2026-09-10'])
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(history.sync(), [])
+
+    def test_map_uses_individual_price_dates_and_skips_missing_prices(self):
+        station = {
+            'company': {'name': 'A'}, 'municipality': 'Vilniaus m. sav.', 'address': 'Testo g. 1',
+            'prices': {
+                'benzinas_95': {'price': None, 'submitted_at': '2026-12-21 10:00:00'},
+                'dyzelinas': {'price': 1.99, 'submitted_at': '2026-12-21 10:00:00'},
+                'snd': {'price': 0.98, 'submitted_at': '2026-12-18 10:00:00'},
+            },
+        }
+        frame = fuel_data._parse_map_prices({'data': [station]})
+        self.assertEqual(len(frame), 1)
+        self.assertEqual(frame.iloc[0].tipas, 'Dyzelinas')
+        self.assertEqual(frame.iloc[0].data.isoformat(), '2026-12-21')
+
+    def test_disabled_sharepoint_link_falls_back_to_map(self):
+        stations = [{
+            'company': {'name': 'A'}, 'municipality': 'Vilniaus m. sav.', 'address': f'Testo g. {i}',
+            'prices': {'benzinas_95': {'price': 1.59, 'submitted_at': '2026-12-21 10:00:00'}},
+        } for i in range(100)]
+        with tempfile.TemporaryDirectory() as directory, patch.object(history, 'DATA_DIR', Path(directory)), \
+                patch.object(fuel_data, 'list_daily_links', return_value=[DailyLink('annual', 'test')]), \
+                patch.object(fuel_data, '_session') as session:
+            response = session.return_value.get.return_value
+            response.content = b'<html>Link disabled</html>'
+            response.json.return_value = {'data': stations}
+            self.assertEqual(history.sync(), ['2026-12-21'])
+            session.return_value.get.assert_called_with(fuel_data.ENA_LATEST_URL, timeout=30)
+            self.assertEqual(history.sync(), [])
+            path = history._day_path('2026-12-21')
+            before = path.read_bytes()
+            response.json.return_value = {'data': stations[:1]}
+            with self.assertRaisesRegex(RuntimeError, 'Nepilna'):
+                history.sync()
+            response.json.return_value = {'data': []}
+            with self.assertRaisesRegex(RuntimeError, 'nėra tinkamų'):
+                history.sync()
+            self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == '__main__':
