@@ -3868,5 +3868,10 @@
   "lat": 54.7029553,
   "lon": 23.5199011,
   "tikslumas": "pašto kodas"
+ },
+ "Veiverių g. 132, Kaunas": {
+  "lat": 54.8779682,
+  "lon": 23.8904064,
+  "tikslumas": "pastatas"
  }
 }
